@@ -46,7 +46,8 @@
                (:file "text-test")
                (:file "chart-test")
                ;; the solver's own, after the sealed ones
-               (:file "edge-test"))
+               (:file "edge-test")
+               (:file "review-test"))
   :perform (test-op (o c)
                     (unless (symbol-call :rove :run c)
                       (error "tests failed for ~A" (component-name c)))))
