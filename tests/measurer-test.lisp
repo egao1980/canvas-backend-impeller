@@ -196,9 +196,12 @@
             "the space the line was broken at has no width")))))
 
 (deftest line-height-of-the-style
+  ;; canvas-protocol 0.12.0: :line-height is a multiple of the size, so 5/2
+  ;; at size 16 is the 40 expected below (the contract first gave 40, a
+  ;; length: an input against the protocol; the expectations are unchanged).
   ;; Wrapped at the width of one "ab" and two units: a word a line.
   (backend:with-impeller-measurer (measurer)
-    (let* ((style (style :size 16 :line-height 40))
+    (let* ((style (style :size 16 :line-height 5/2))
            (wrap (+ 2 (ceiling (width-of measurer "ab" style)))))
       (canvas:with-text-layout (layout measurer "ab cd ef gh" style wrap)
         (ok (= 4 (length (canvas:text-layout-lines layout))))
