@@ -1,7 +1,7 @@
 (in-package #:canvas-backend-impeller)
 
 ;;; Whose an object is and whether it still lives. Renderers, measurers, layouts and textures
-;;; are OWNED; each function a caller can reach begins with WITH-ENTRY or is RELEASE-ENTRY.
+;;; are OWNED; each function a caller can reach goes through WITH-ENTRY or RELEASE-ENTRY.
 
 (defclass owned ()
   ((thread :initarg :thread :initform (bt:current-thread) :reader owner-thread)
@@ -43,6 +43,18 @@ OBJECT's tables only once it is released."))
        (when ,handle
          (setf ,place nil)
          (funcall ,release ,handle)))))
+
+(defun drop-oldest-entry (cache release)
+  "Take the entry used the longest ago out of CACHE, a hash table of key -> (native handle . when
+last used), and give its handle to the function RELEASE."
+  (let ((oldest-key nil)
+        (oldest nil))
+    (loop for key being the hash-keys of cache using (hash-value entry)
+          do (when (or (null oldest) (< (cdr entry) (cdr oldest)))
+               (setf oldest-key key
+                     oldest entry)))
+    (remhash oldest-key cache)
+    (funcall release (car oldest))))
 
 (defun release-owned (object)
   "Free OBJECT's parts unless that is done. -> true, then NIL. The thread is not checked: this

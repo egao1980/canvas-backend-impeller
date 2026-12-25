@@ -41,6 +41,10 @@
   (setf (cffi:foreign-slot-value pointer '(:struct ffi:impeller-color) :color-space)
         ffi:+impeller-color-space-srgb+))
 
+(deftype native-handle ()
+  "A foreign pointer that is not NULL: Impeller takes a NULL handle and faults on it."
+  '(and cffi:foreign-pointer (not (satisfies cffi:null-pointer-p))))
+
 (defun checked-handle (handle function)
   "HANDLE, for the caller to release; IMPELLER-CALL-ERROR naming FUNCTION when it is NULL."
   (if (cffi:null-pointer-p handle)

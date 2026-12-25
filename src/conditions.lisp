@@ -7,7 +7,8 @@
 
 (define-condition impeller-canvas-error (canvas:canvas-error)
   ()
-  (:documentation "Base of the errors canvas-backend-impeller signals itself."))
+  (:documentation "Base of the errors canvas-backend-impeller signals itself. Signalled as it is
+for a line that its dashes would cut into too many pieces."))
 
 (define-condition impeller-object-released (impeller-canvas-error)
   ((object :initarg :object :reader impeller-object-released-object))

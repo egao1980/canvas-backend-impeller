@@ -22,21 +22,29 @@ RENDERER's release."))
                :documentation "(string family width style) -> (paragraph . when last used).")
    (paragraph-cache-size :initarg :paragraph-cache-size :reader renderer-paragraph-cache-size)
    (clock :initform 0 :accessor renderer-clock
-          :documentation "Counts the uses of the paragraph cache."))
+          :documentation "Counts the uses of the cached paragraphs and cut out textures."))
   (:documentation "A canvas-protocol draw renderer on an Impeller context. See
 MAKE-IMPELLER-RENDERER."))
 
 (defun make-impeller-renderer (context resolver &key (paragraph-cache-size 256))
-  "A renderer on CONTEXT, an Impeller context that stays the caller's. RESOLVER is a function
-of a GL function's name that answers its address, as CL-STACK-IMPELLER:MAKE-OPENGL-ES-CONTEXT
-takes it. At most PARAGRAPH-CACHE-SIZE laid out texts are kept between draw lists. The calling
-thread owns the renderer. Release it, before CONTEXT, with RELEASE-IMPELLER-RENDERER."
+  "A renderer on CONTEXT, an Impeller context that stays the caller's; a NULL one is refused when
+it is first needed. RESOLVER is a function of a GL function's name that answers its address, as
+CL-STACK-IMPELLER:MAKE-OPENGL-ES-CONTEXT takes it. At most PARAGRAPH-CACHE-SIZE laid out texts
+are kept between draw lists. The calling thread owns the renderer. Release it, before CONTEXT,
+with RELEASE-IMPELLER-RENDERER."
   (check-type context cffi:foreign-pointer)
   (check-type resolver (or function symbol))
   (check-type paragraph-cache-size (integer 0))
   (impeller:with-impeller-float-traps
     (make-instance 'impeller-renderer :context context :resolver resolver
                                       :paragraph-cache-size paragraph-cache-size)))
+
+(defun drawing-context (renderer)
+  "RENDERER's Impeller context, where Impeller is going to use it. A renderer on a NULL context
+can measure and compile text; what needs the context is a TYPE-ERROR."
+  (let ((context (impeller-renderer-context renderer)))
+    (check-type context native-handle)
+    context))
 
 (defun drop-framebuffer (renderer)
   (free-handle (renderer-framebuffer renderer) #'impeller:destroy-framebuffer))
@@ -45,6 +53,7 @@ thread owns the renderer. Release it, before CONTEXT, with RELEASE-IMPELLER-REND
   "Release RENDERER: its textures, cached paragraphs, measurer (with the layouts still alive)
 and framebuffer, not its Impeller context, which must be released after it. -> true the first
 time, then NIL."
+  (check-type renderer impeller-renderer)
   (release-entry renderer))
 
 (defmethod free-parts ((renderer impeller-renderer))
@@ -69,6 +78,7 @@ RESOLVER and OPTIONS, released on every way out."
   "What RENDERER holds, a property list: :FRAMEBUFFERS alive (0 or 1), :FRAMEBUFFERS-MADE so
 far, :TEXTURES alive (those cut out for a source rectangle included), :PARAGRAPHS in its cache
 and :LAYOUTS alive of its measurer."
+  (check-type renderer impeller-renderer)
   (list :framebuffers (if (renderer-framebuffer renderer) 1 0)
         :framebuffers-made (renderer-framebuffers-made renderer)
         :textures (loop for texture being the hash-keys of (renderer-textures renderer)
@@ -81,16 +91,6 @@ and :LAYOUTS alive of its measurer."
   (list (list :dashes :rect :rounded-rect :oval :path)))
 
 ;;; --- the paragraph cache ---
-
-(defun drop-oldest-paragraph (renderer)
-  (let ((oldest-key nil)
-        (oldest nil))
-    (loop for key being the hash-keys of (renderer-paragraphs renderer) using (hash-value entry)
-          do (when (or (null oldest) (< (cdr entry) (cdr oldest)))
-               (setf oldest-key key
-                     oldest entry)))
-    (remhash oldest-key (renderer-paragraphs renderer))
-    (ffi:impeller-paragraph-release (car oldest))))
 
 (defun call-with-text-paragraph (renderer string style wrap-width function)
   "Call FUNCTION with the paragraph RENDERER's measurer lays out for these, from the cache when
@@ -111,7 +111,7 @@ it is there. FUNCTION does not keep it."
                (funcall function paragraph)))
             (t
              (loop while (>= (hash-table-count cache) size)
-                   do (drop-oldest-paragraph renderer))
+                   do (drop-oldest-entry cache #'ffi:impeller-paragraph-release))
              (let ((paragraph (new-paragraph)))
                (setf (gethash (list (copy-seq string) family wrap-width (copy-tree style)) cache)
                      (cons paragraph (incf (renderer-clock renderer))))
@@ -121,14 +121,17 @@ it is there. FUNCTION does not keep it."
 
 (defun prepare (renderer draw-list)
   "DRAW-LIST as it will be drawn, valid and with every refusal answered. canvas-protocol
-resolves what RENDERER declares; what is no image and no texture is refused here. RENDERER's
-measurer, which a caller can release, must be alive: texts are laid out with it."
+resolves what RENDERER declares; what is no image and no texture is refused here, and so is a
+line of too many dashes. RENDERER's measurer, which a caller can release, must be alive: texts
+are laid out with it."
   (check-live (canvas:renderer-measurer renderer))
   (loop for operation in (canvas:resolve-draw-list renderer draw-list)
         for index from 0
         for source = (and (eq :image (first operation)) (second operation))
         when (typep source 'impeller-texture)
           do (check-live source)
+        when (eq :line (first operation))
+          do (apply #'check-dash-count (rest operation))
         if (and (eq :image (first operation))
                 (not (typep source '(or impeller-texture image:image))))
           append (canvas:render-unsupported renderer operation index :feature :image-source)
@@ -146,15 +149,15 @@ measurer, which a caller can release, must be alive: texts are laid out with it.
     (checked-handle (ffi:impeller-display-list-builder-create-display-list-new builder)
                     "ImpellerDisplayListBuilderCreateDisplayListNew")))
 
-(defun draw-on-framebuffer (renderer prepared scale name width height)
-  "Draw PREPARED on the GL framebuffer NAME of WIDTH by HEIGHT pixels, and flush."
+(defun draw-on-framebuffer (renderer context prepared scale name width height)
+  "Draw PREPARED on the GL framebuffer NAME of WIDTH by HEIGHT pixels, and flush. CONTEXT is
+RENDERER's DRAWING-CONTEXT."
   (impeller:with-impeller-handles
       ((display-list :display-list (compile-display-list renderer prepared scale)))
     (with-foreign-structs ((size ffi:impeller-i-size :width width :height height))
       (impeller:with-impeller-handles
           ((surface :surface (ffi:impeller-surface-create-wrapped-fbo-new
-                              (impeller-renderer-context renderer) name
-                              ffi:+impeller-pixel-format-rgba8888+ size)))
+                              context name ffi:+impeller-pixel-format-rgba8888+ size)))
         (unless (ffi:impeller-surface-draw-display-list surface display-list)
           (error 'impeller:impeller-call-error
                  :function "ImpellerSurfaceDrawDisplayList"))))))
@@ -164,17 +167,19 @@ measurer, which a caller can release, must be alive: texts are laid out with it.
 (defmethod canvas:render-draw-list ((renderer impeller-renderer) draw-list target
                                     &key (scale 1) width height &allow-other-keys)
   "TARGET is an Impeller display-list builder (a foreign pointer), which gets the picture
-between a save and a restore, or the name of a GL framebuffer (0: the window's) of WIDTH by
-HEIGHT pixels, which is cleared and drawn. SCALE is pixels a unit. -> the list as drawn."
+between a save and a restore, or the name of a GL framebuffer (0: the window's), which is
+cleared and drawn. WIDTH and HEIGHT are that framebuffer's true size in pixels: neither they nor
+that the name exists is checked. It stays bound. SCALE is pixels a unit. -> the list as drawn."
   (with-entry (renderer)
     (check-type scale (real (0)))
-    (check-type target (or cffi:foreign-pointer (integer 0)))
+    (check-type target (or native-handle (integer 0)))
     (when (integerp target)
       (check-type width (integer 1))
       (check-type height (integer 1)))
     (let ((prepared (prepare renderer draw-list)))
       (if (integerp target)
-          (draw-on-framebuffer renderer prepared scale target width height)
+          (draw-on-framebuffer renderer (drawing-context renderer) prepared scale
+                               target width height)
           (impeller:with-impeller-handles
               ((display-list :display-list (compile-display-list renderer prepared scale)))
             (ffi:impeller-display-list-builder-save target)
@@ -186,6 +191,7 @@ HEIGHT pixels, which is cleared and drawn. SCALE is pixels a unit. -> the list a
   "DRAW-LIST at SCALE pixels a unit as an Impeller display list: immutable, to draw as often as
 wanted. The caller releases it (CL-STACK-IMPELLER.FFI:IMPELLER-DISPLAY-LIST-RELEASE) before the
 Impeller context."
+  (check-type renderer impeller-renderer)
   (with-entry (renderer)
     (check-type scale (real (0)))
     (compile-display-list renderer (prepare renderer draw-list) scale)))
@@ -207,19 +213,21 @@ Impeller context."
 (defun render-draw-list-pixels (renderer draw-list width height &key (scale 1))
   "DRAW-LIST drawn on WIDTH by HEIGHT units at SCALE pixels a unit -> an array (rows columns 4)
 of (unsigned-byte 8): row 0 the top; red, green, blue and alpha, premultiplied; 0 0 0 0 where
-nothing is drawn."
+nothing is drawn. Framebuffer 0 is bound afterwards."
+  (check-type renderer impeller-renderer)
   (with-entry (renderer)
     (check-type width (real (0)))
     (check-type height (real (0)))
     (check-type scale (real (0)))
     (let* ((prepared (prepare renderer draw-list))
+           (context (drawing-context renderer))
            (columns (ceiling (* width scale)))
            (rows (ceiling (* height scale)))
            (framebuffer (ensure-framebuffer renderer columns rows)))
       (unwind-protect
            (progn
-             (draw-on-framebuffer renderer prepared scale (impeller:framebuffer-name framebuffer)
-                                  columns rows)
+             (draw-on-framebuffer renderer context prepared scale
+                                  (impeller:framebuffer-name framebuffer) columns rows)
              (impeller:read-framebuffer framebuffer))
         (impeller:unbind-framebuffer framebuffer)))))
 

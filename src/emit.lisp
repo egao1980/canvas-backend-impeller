@@ -138,6 +138,23 @@ Angles are degrees, clockwise on screen."
 
 ;;; --- dashes ---
 
+(defconstant +most-dashes+ 100000
+  "The most dashes a line may have. Each is a line of its own to Impeller, which keeps the memory
+they take; so many take about a third of a second.")
+
+(defun line-length (dx dy)
+  (sqrt (+ (* dx dx) (* dy dy))))
+
+(defun check-dash-count (x0 y0 x1 y1 paint)
+  "Signal IMPELLER-CANVAS-ERROR for a line that would be cut into more than +MOST-DASHES+."
+  (let ((dashes (getf (cddr paint) :dashes)))
+    (when dashes
+      (let ((length (line-length (- x1 x0) (- y1 y0))))
+        (when (> (* (/ length (reduce #'+ dashes)) (/ (length dashes) 2)) +most-dashes+)
+          (error 'impeller-canvas-error
+                 :message (format nil "A line of length ~A with the dashes ~S has more than ~D dashes."
+                                  length dashes +most-dashes+)))))))
+
 (defun dash-pieces (length dashes offset)
   "The drawn pieces ((from to) ...) of a line of LENGTH, for DASHES (on off ...) started OFFSET
 into their pattern."
@@ -160,7 +177,7 @@ into their pattern."
       (destructuring-bind (&key dashes (dash-offset 0) &allow-other-keys) (cddr paint)
         (let* ((dx (- x1 x0))
                (dy (- y1 y0))
-               (length (sqrt (+ (* dx dx) (* dy dy)))))
+               (length (line-length dx dy)))
           ;; a line of no length has only its caps, and nothing to dash
           (if (or (null dashes) (zerop length))
               (piece x0 y0 x1 y1)

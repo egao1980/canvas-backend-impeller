@@ -72,7 +72,8 @@ font) in place of its families."
       (set-text-decoration paragraph-style decoration color))
     (when max-lines
       (ffi:impeller-paragraph-style-set-max-lines paragraph-style max-lines))
-    (when ellipsis
+    ;; without a limit Impeller would keep one line and cut the text there
+    (when (and ellipsis max-lines)
       (ffi:impeller-paragraph-style-set-ellipsis paragraph-style ellipsis))
     (when locale
       (ffi:impeller-paragraph-style-set-locale paragraph-style locale))
@@ -84,6 +85,14 @@ font) in place of its families."
   (or (eq :left (getf style :align))
       (and (eq :ltr (getf style :direction))
            (member (getf style :align) '(:start :justify)))))
+
+(defun aligned-in-its-own-width-p (string style wrap-width)
+  "Whether the lines of STRING are aligned inside the widest one, its width rounded up to a
+whole unit: there is no width to align them in, and they do not just start at the left."
+  (not (or wrap-width
+           (starts-at-the-left-p style)
+           ;; an empty text has no line, and then the longest line is no number to use
+           (string= "" string))))
 
 (defun make-paragraph (typography string style family wrap-width)
   "STRING as a native paragraph, the caller's to release. FAMILY is the font family found for
@@ -100,14 +109,12 @@ one, its width rounded up to a whole unit."
              (checked-handle (ffi:impeller-paragraph-builder-build-paragraph-new
                               builder (single width))
                              "ImpellerParagraphBuilderBuildParagraphNew")))
-      (cond (wrap-width (build wrap-width))
-            ;; an empty text has no line, and then the longest line is no number to use
-            ((or (starts-at-the-left-p style) (string= "" string)) (build +unwrapped-width+))
-            (t
-             (let ((width (impeller:with-impeller-handles
-                              ((paragraph :paragraph (build +unwrapped-width+)))
-                            (ffi:impeller-paragraph-get-longest-line-width paragraph))))
-               (build (max 1 (ceiling width)))))))))
+      (if (aligned-in-its-own-width-p string style wrap-width)
+          (let ((width (impeller:with-impeller-handles
+                           ((paragraph :paragraph (build +unwrapped-width+)))
+                         (ffi:impeller-paragraph-get-longest-line-width paragraph))))
+            (build (max 1 (ceiling width))))
+          (build (or wrap-width +unwrapped-width+))))))
 
 ;;; --- which family ---
 
@@ -166,7 +173,7 @@ last ends at the length, also when :MAX-LINES left text out."
                     lines)
               (setf start end)
               (incf y height)))
-          (when (getf style :ellipsis)
+          (when (and (getf style :ellipsis) (getf style :max-lines))
             ;; a line's width leaves its ellipsis out, the longest line's does not
             (let ((longest (ffi:impeller-paragraph-get-longest-line-width paragraph))
                   (last-line (first lines)))

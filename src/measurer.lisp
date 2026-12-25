@@ -29,6 +29,7 @@ with RELEASE-IMPELLER-MEASURER, or use WITH-IMPELLER-MEASURER."
 
 (defun release-impeller-measurer (measurer)
   "Release MEASURER and every layout of it still alive. -> true the first time, then NIL."
+  (check-type measurer impeller-measurer)
   (release-entry measurer))
 
 (defmethod free-parts ((measurer impeller-measurer))
@@ -45,6 +46,7 @@ with RELEASE-IMPELLER-MEASURER, or use WITH-IMPELLER-MEASURER."
 
 (defun impeller-measurer-layout-count (measurer)
   "How many layouts of MEASURER are alive."
+  (check-type measurer impeller-measurer)
   (hash-table-count (measurer-layouts measurer)))
 
 (defmethod canvas:measurer-capabilities ((measurer impeller-measurer))
@@ -95,7 +97,12 @@ with RELEASE-IMPELLER-MEASURER, or use WITH-IMPELLER-MEASURER."
 
 (defmethod canvas:text-layout-width ((layout impeller-layout))
   (with-entry (layout)
-    (reduce #'max (layout-lines layout) :key (lambda (line) (getf line :width)))))
+    (if (aligned-in-its-own-width-p (canvas:text-layout-string layout)
+                                    (canvas:text-layout-style layout)
+                                    (canvas:text-layout-wrap-width layout))
+        ;; the lines are moved inside this width, which is a little more than the widest line
+        (ffi:impeller-paragraph-get-max-width (layout-paragraph layout))
+        (reduce #'max (layout-lines layout) :key (lambda (line) (getf line :width))))))
 
 (defmethod canvas:text-layout-height ((layout impeller-layout))
   (with-entry (layout)
@@ -167,24 +174,31 @@ in its far half; NIL for a line with no cluster but its line break."
                      (if (and (< start end) (char= #\Newline (char string (1- end))))
                          (1- end)
                          end)))
-         (nearest nil)
-         (nearest-distance nil)
-         (far-half-p nil))
+         (clusters '()))
     (loop while (< unit last-unit)
           do (multiple-value-bind (begin after left width direction)
                  (paragraph-cluster (layout-paragraph layout) unit)
                (unless begin (return))
-               (let* ((right (+ left width))
-                      (distance (cond ((< x left) (- left x))
-                                      ((< x right) -1)
-                                      (t (- x right)))))
-                 (when (or (null nearest) (< distance nearest-distance))
-                   (setf nearest begin
-                         nearest-distance distance
-                         far-half-p (let ((middle (/ (+ left right) 2)))
-                                      (if (eq direction :rtl) (< x middle) (>= x middle))))))
+               (push (list begin left (+ left width) direction) clusters)
                (setf unit (max after (1+ unit)))))
-    (values nearest far-half-p)))
+    (setf clusters (nreverse clusters))
+    (when clusters
+      ;; far outside, the distances to all clusters are the same float: measure from the edge
+      (let ((x (max (reduce #'min clusters :key #'second)
+                    (min (reduce #'max clusters :key #'third) x)))
+            (nearest nil)
+            (nearest-distance nil))
+        (dolist (cluster clusters)
+          (destructuring-bind (left right) (subseq cluster 1 3)
+            (let ((distance (cond ((< x left) (- left x))
+                                  ((< x right) -1)
+                                  (t (- x right)))))
+              (when (or (null nearest) (< distance nearest-distance))
+                (setf nearest cluster
+                      nearest-distance distance)))))
+        (destructuring-bind (begin left right direction) nearest
+          (let ((middle (/ (+ left right) 2)))
+            (values begin (if (eq direction :rtl) (< x middle) (>= x middle)))))))))
 
 (defmethod canvas:text-index-at ((layout impeller-layout) x y)
   (with-entry (layout)

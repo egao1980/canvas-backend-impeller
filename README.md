@@ -35,7 +35,7 @@ It has no window and no event loop, and does not know ui-protocol. The caller ma
 
 (`impeller` is `cl-stack-impeller`, `canvas` is `canvas-protocol`.)
 
-To draw into a window, give `canvas:render-draw-list` the framebuffer's name, 0, with `:width` and `:height` in pixels; the framebuffer is cleared first. Given a display-list builder it appends to that. `draw-list-display-list` answers a display list to keep.
+To draw into a window, give `canvas:render-draw-list` the framebuffer's name, 0, with `:width` and `:height` in pixels; the framebuffer is cleared first and stays bound. Give its true size and a name that exists: neither is checked, and with another height the picture is moved or missing (a window being resized). `render-draw-list-pixels` and `render-draw-list-image` leave framebuffer 0 bound, whatever was bound before. Given a display-list builder it appends to that. `draw-list-display-list` answers a display list to keep.
 
 Only measuring text needs no GL context: `(with-impeller-measurer (measurer) …)`.
 
@@ -50,11 +50,24 @@ Everything in canvas-protocol 0.12.0 is drawn except:
 
 Both signal `canvas:unsupported-draw-operation`, with canvas-protocol's restarts `skip-operation` and `use-placeholder`, before anything reaches the target. Images of 16 bits or floats a sample signal `image:image-unsupported-feature`.
 
+A dashed line of more than 100,000 dashes signals `impeller-canvas-error`, also before anything is drawn. Each dash is a line of its own to Impeller, whatever the scale and whether it is in the picture or not.
+
 ## Text
 
 - The first installed family of a style is used. Impeller cannot be asked for its fonts, so a family counts as installed when a fixed text is not as wide in it as in the default font.
 - `*generic-font-families*` says what `serif`, `monospace` and the like stand for. When none of a generic name's families is installed, the walk goes on with the style's next family. An entry without families, as `sans-serif` has at first, is Impeller's default font and ends the walk.
 - Every index is a Lisp string index. `:line-height` is a multiple of the size, as canvas-protocol defines it.
+
+- The ink of a glyph can reach a few pixels outside its box and the layout's: a `j` at the start of a line, an italic `f` (2 and 5 pixels at size 20). Do not clip a text to its own layout without some room.
+- Unwrapped text that does not start at the left is aligned inside its widest line rounded up to a whole unit, and `text-layout-width` is that rounded width.
+- An `:ellipsis` has a meaning only with `:max-lines`.
+- On a wrapped right-to-left line that ends in left-to-right text and a space, Impeller answers some boxes one space too far right; the ink is right.
+
+## Images
+
+An image is uploaded the first time it is drawn, once per `eq` image; do not change it afterwards. The texture and the image stay with the renderer until you release the texture, `(release-impeller-texture (image-texture renderer image))`, or the renderer. So a new image object in every frame grows `:textures` of `impeller-renderer-resources` without end: keep the image, or release its texture after the frame.
+
+A `:source-rect` is cut out into a texture of its own, so that no colour comes in from outside it. An image keeps the 32 used last. A rectangle that moves uploads a new part at every step, and more than 32 rectangles of one image in every frame are uploaded again each time: there, draw the whole image under a clip.
 
 ## Threads
 
@@ -70,9 +83,15 @@ A renderer, a measurer and all that comes from them belong to the thread that ma
 
 Releasing twice is not an error: the second time answers NIL. Using a released object signals `impeller-object-released`; so does drawing with a renderer whose measurer you released. A release that was interrupted is finished by the next one.
 
-### Known defect: a layer in the last frames
+## Known limits
 
-On the tested machine the process can die, with no Lisp condition, when the **GL context** is destroyed soon after a `:layer` was drawn. Impeller draws a layer into a framebuffer that it keeps for a few frames; releasing the Impeller context does not delete it, and the NVIDIA driver crashes on it. Until that is fixed in the layers below, draw at least five more pictures without a layer before releasing the Impeller context. This system does not do it for you.
+### Edges are not antialiased
+
+Slanted and curved edges of rectangles, rounded rectangles, ovals, paths and lines have steps. Measured on the read-back pixels: a black triangle on white at 64 by 64 has two red values, 0 and 255, and so have a rounded rectangle, an oval, slanted lines and a turned rectangle; two letters have 17. Glyphs are antialiased. Rendering at `:scale 2` and making the picture smaller is up to you.
+
+### A layer in the last frames
+
+On the tested machine the process can die, with no Lisp condition, when the **GL context** is destroyed soon after a `:layer` was drawn. Impeller draws a layer into a framebuffer that it keeps for a few frames; releasing the Impeller context does not delete it, and the NVIDIA driver crashes on it. Until that is fixed in the layers below, draw at least five more pictures without a layer before releasing the Impeller context. This system does not do it for you. See [cl-stack-impeller#4](https://github.com/egao1980/cl-stack-impeller/issues/4).
 
 ## Tests
 
