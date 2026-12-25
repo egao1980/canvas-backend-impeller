@@ -80,8 +80,8 @@
 (deftest a-layer-holds-what-is-far-from-the-origin
   ;; The layer must not cut at the picture's own size: here its coordinates are negative and
   ;; small. The frames after it matter to the teardown: Impeller keeps the layer's framebuffer
-  ;; for some frames, and a GL context destroyed with it alive kills the process (the ledger's
-  ;; notes and the README, "Known defect").
+  ;; for some frames, and a GL context destroyed with it alive kills the process. They go when
+  ;; https://github.com/egao1980/cl-stack-impeller/issues/4 is fixed.
   (with-renderer (renderer)
     (let ((pixels (pixels-of renderer
                              (on-white 64 64
