@@ -27,3 +27,13 @@
                      (impeller-wrong-thread-thread condition))))
   (:documentation "An entry of this system was called on another thread than the one that
 made the object. Restart CONTINUE: make the call on this thread anyway."))
+
+;;; A condition's :READER takes no documentation of its own.
+(setf (documentation 'impeller-object-released-object 'function)
+      "The renderer, measurer, layout or texture that was used after its release."
+      (documentation 'impeller-wrong-thread-object 'function)
+      "The object the entry was called with."
+      (documentation 'impeller-wrong-thread-owner 'function)
+      "The thread that made the object."
+      (documentation 'impeller-wrong-thread-thread 'function)
+      "The thread the call was made on.")
