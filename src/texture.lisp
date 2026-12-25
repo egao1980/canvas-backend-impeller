@@ -11,7 +11,7 @@
 
 (defclass impeller-texture (owned)
   ((renderer :initarg :renderer :reader texture-renderer)
-   (handle :initarg :handle :reader texture-handle)
+   (handle :initarg :handle :accessor texture-handle)
    (width :initarg :width :reader impeller-texture-width)
    (height :initarg :height :reader impeller-texture-height)
    (image :initarg :image :initform nil :reader texture-image
@@ -90,14 +90,22 @@ RENDERER takes over the caller's reference."
 (defun release-impeller-texture (texture)
   "Release TEXTURE and what was cut from it. -> true the first time, then NIL. An image drawn
 or asked for again gets a new one."
-  (with-release (texture)
-    (let ((renderer (texture-renderer texture)))
-      (remhash texture (renderer-textures renderer))
-      (when (texture-image texture)
-        (remhash (texture-image texture) (renderer-images renderer))))
-    (loop for part being the hash-values of (texture-parts texture)
-          do (ffi:impeller-texture-release part))
-    (ffi:impeller-texture-release (texture-handle texture))))
+  (release-entry texture))
+
+(defmethod free-parts ((texture impeller-texture))
+  (let* ((renderer (texture-renderer texture))
+         (image (texture-image texture))
+         (images (renderer-images renderer))
+         (parts (texture-parts texture)))
+    ;; first, so that the image never answers a texture released in part; and only its own
+    ;; entry, as the image can have a new texture by the time an interrupted release goes on
+    (when (eq texture (gethash image images))
+      (remhash image images))
+    (loop for key being the hash-keys of parts using (hash-value part)
+          do (remhash key parts)
+             (ffi:impeller-texture-release part))
+    (free-handle (texture-handle texture) #'ffi:impeller-texture-release)
+    (remhash texture (renderer-textures renderer))))
 
 (defun impeller-texture-handle (texture)
   "TEXTURE's Impeller handle, which stays TEXTURE's. IMPELLER-OBJECT-RELEASED after its

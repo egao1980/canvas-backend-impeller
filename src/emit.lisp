@@ -158,12 +158,13 @@ into their pattern."
              (with-points ((from x0 y0) (to x1 y1))
                (ffi:impeller-display-list-builder-draw-line builder from to native))))
       (destructuring-bind (&key dashes (dash-offset 0) &allow-other-keys) (cddr paint)
-        (if (null dashes)
-            (piece x0 y0 x1 y1)
-            ;; Impeller's own dashed line has one dash, one gap and no offset
-            (let* ((dx (- x1 x0))
-                   (dy (- y1 y0))
-                   (length (sqrt (+ (* dx dx) (* dy dy)))))
+        (let* ((dx (- x1 x0))
+               (dy (- y1 y0))
+               (length (sqrt (+ (* dx dx) (* dy dy)))))
+          ;; a line of no length has only its caps, and nothing to dash
+          (if (or (null dashes) (zerop length))
+              (piece x0 y0 x1 y1)
+              ;; Impeller's own dashed line has one dash, one gap and no offset
               (loop for (from to) in (dash-pieces length dashes dash-offset)
                     do (piece (+ x0 (* dx (/ from length))) (+ y0 (* dy (/ from length)))
                               (+ x0 (* dx (/ to length))) (+ y0 (* dy (/ to length)))))))))))

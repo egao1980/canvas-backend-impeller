@@ -122,11 +122,13 @@ that is the same picture."
 
 (defun find-family (families installed-p)
   "The first of FAMILIES for which INSTALLED-P is true, or NIL: the default font. A generic
-name ends the walk with the first installed family of its entry in *GENERIC-FONT-FAMILIES*."
+name stands for the families of its entry in *GENERIC-FONT-FAMILIES*: with none of them
+installed the walk goes on, and an entry without families is the default font, which ends it."
   (dolist (family families nil)
-    (let ((generic (assoc family *generic-font-families* :test #'string-equal)))
-      (cond (generic (return (find-if installed-p (rest generic))))
-            ((funcall installed-p family) (return family))))))
+    (let* ((generic (assoc family *generic-font-families* :test #'string-equal))
+           (found (find-if installed-p (if generic (rest generic) (list family)))))
+      (when (or found (and generic (null (rest generic))))
+        (return found)))))
 
 ;;; --- reading a paragraph: UTF-16 offsets become string indices here and in measurer.lisp ---
 

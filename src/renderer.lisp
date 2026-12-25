@@ -39,24 +39,23 @@ thread owns the renderer. Release it, before CONTEXT, with RELEASE-IMPELLER-REND
                                       :paragraph-cache-size paragraph-cache-size)))
 
 (defun drop-framebuffer (renderer)
-  (let ((framebuffer (renderer-framebuffer renderer)))
-    (when framebuffer
-      (setf (renderer-framebuffer renderer) nil)
-      (impeller:destroy-framebuffer framebuffer))))
+  (free-handle (renderer-framebuffer renderer) #'impeller:destroy-framebuffer))
 
 (defun release-impeller-renderer (renderer)
   "Release RENDERER: its textures, cached paragraphs, measurer (with the layouts still alive)
 and framebuffer, not its Impeller context, which must be released after it. -> true the first
 time, then NIL."
-  (with-release (renderer)
-    (loop for texture in (loop for texture being the hash-keys of (renderer-textures renderer)
-                               collect texture)
-          do (release-impeller-texture texture))
-    (loop for (paragraph) being the hash-values of (renderer-paragraphs renderer)
-          do (ffi:impeller-paragraph-release paragraph))
-    (clrhash (renderer-paragraphs renderer))
-    (release-impeller-measurer (canvas:renderer-measurer renderer))
-    (drop-framebuffer renderer)))
+  (release-entry renderer))
+
+(defmethod free-parts ((renderer impeller-renderer))
+  (loop for texture being the hash-keys of (renderer-textures renderer)
+        do (release-owned texture))
+  (loop with paragraphs = (renderer-paragraphs renderer)
+        for key being the hash-keys of paragraphs using (hash-value entry)
+        do (remhash key paragraphs)
+           (ffi:impeller-paragraph-release (car entry)))
+  (release-owned (canvas:renderer-measurer renderer))
+  (drop-framebuffer renderer))
 
 (defmacro with-impeller-renderer ((variable context resolver &rest options) &body body)
   "Run BODY with VARIABLE bound to a renderer made with MAKE-IMPELLER-RENDERER from CONTEXT,
@@ -122,7 +121,9 @@ it is there. FUNCTION does not keep it."
 
 (defun prepare (renderer draw-list)
   "DRAW-LIST as it will be drawn, valid and with every refusal answered. canvas-protocol
-resolves what RENDERER declares; what is no image and no texture is refused here."
+resolves what RENDERER declares; what is no image and no texture is refused here. RENDERER's
+measurer, which a caller can release, must be alive: texts are laid out with it."
+  (check-live (canvas:renderer-measurer renderer))
   (loop for operation in (canvas:resolve-draw-list renderer draw-list)
         for index from 0
         for source = (and (eq :image (first operation)) (second operation))
@@ -215,9 +216,11 @@ nothing is drawn."
            (columns (ceiling (* width scale)))
            (rows (ceiling (* height scale)))
            (framebuffer (ensure-framebuffer renderer columns rows)))
-      (draw-on-framebuffer renderer prepared scale (impeller:framebuffer-name framebuffer)
-                           columns rows)
-      (prog1 (impeller:read-framebuffer framebuffer)
+      (unwind-protect
+           (progn
+             (draw-on-framebuffer renderer prepared scale (impeller:framebuffer-name framebuffer)
+                                  columns rows)
+             (impeller:read-framebuffer framebuffer))
         (impeller:unbind-framebuffer framebuffer)))))
 
 (defun render-draw-list-image (renderer draw-list width height &key (scale 1))

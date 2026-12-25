@@ -5,18 +5,18 @@
 (defclass impeller-measurer (owned canvas:text-measurer)
   ((typography :initform (checked-handle (ffi:impeller-typography-context-new)
                                          "ImpellerTypographyContextNew")
-               :reader measurer-typography)
+               :accessor measurer-typography)
    (layouts :initform (make-hash-table :test #'eq) :reader measurer-layouts
             :documentation "The layouts alive, as keys.")
    (default-width :initform nil :accessor measurer-default-width
-                  :documentation "PROBE-WIDTH of the default font, once asked for.")
+     :documentation "PROBE-WIDTH of the default font, once asked for.")
    (installed :initform (make-hash-table :test #'equal) :reader measurer-installed
               :documentation "Family name -> whether it is installed, once asked for."))
   (:documentation "A canvas-protocol text measurer on Impeller's paragraphs, with a typography
 context of its own. It needs no window and no GL context. See MAKE-IMPELLER-MEASURER."))
 
 (defclass impeller-layout (owned canvas:text-layout)
-  ((paragraph :initarg :paragraph :reader layout-paragraph)
+  ((paragraph :initarg :paragraph :accessor layout-paragraph)
    (lines :initarg :lines :reader layout-lines))
   (:documentation "A canvas-protocol text layout that owns an Impeller paragraph until
 CANVAS-PROTOCOL:RELEASE-TEXT-LAYOUT, or until its measurer is released."))
@@ -29,12 +29,12 @@ with RELEASE-IMPELLER-MEASURER, or use WITH-IMPELLER-MEASURER."
 
 (defun release-impeller-measurer (measurer)
   "Release MEASURER and every layout of it still alive. -> true the first time, then NIL."
-  (with-release (measurer)
-    (loop for layout being the hash-keys of (measurer-layouts measurer)
-          do (setf (released-p layout) t)
-             (ffi:impeller-paragraph-release (layout-paragraph layout)))
-    (clrhash (measurer-layouts measurer))
-    (ffi:impeller-typography-context-release (measurer-typography measurer))))
+  (release-entry measurer))
+
+(defmethod free-parts ((measurer impeller-measurer))
+  (loop for layout being the hash-keys of (measurer-layouts measurer)
+        do (release-owned layout))
+  (free-handle (measurer-typography measurer) #'ffi:impeller-typography-context-release))
 
 (defmacro with-impeller-measurer ((variable) &body body)
   "Run BODY with VARIABLE bound to a new measurer, released on every way out."
@@ -85,9 +85,11 @@ with RELEASE-IMPELLER-MEASURER, or use WITH-IMPELLER-MEASURER."
       layout)))
 
 (defmethod canvas:release-text-layout ((layout impeller-layout))
-  (with-release (layout)
-    (remhash layout (measurer-layouts (canvas:text-layout-measurer layout)))
-    (ffi:impeller-paragraph-release (layout-paragraph layout))))
+  (release-entry layout))
+
+(defmethod free-parts ((layout impeller-layout))
+  (free-handle (layout-paragraph layout) #'ffi:impeller-paragraph-release)
+  (remhash layout (measurer-layouts (canvas:text-layout-measurer layout))))
 
 ;;; --- lines ---
 

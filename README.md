@@ -53,7 +53,7 @@ Both signal `canvas:unsupported-draw-operation`, with canvas-protocol's restarts
 ## Text
 
 - The first installed family of a style is used. Impeller cannot be asked for its fonts, so a family counts as installed when a fixed text is not as wide in it as in the default font.
-- `*generic-font-families*` says what `serif`, `monospace` and the like stand for.
+- `*generic-font-families*` says what `serif`, `monospace` and the like stand for. When none of a generic name's families is installed, the walk goes on with the style's next family. An entry without families, as `sans-serif` has at first, is Impeller's default font and ends the walk.
 - Every index is a Lisp string index. `:line-height` is a multiple of the size, as canvas-protocol defines it.
 
 ## Threads
@@ -68,7 +68,7 @@ A renderer, a measurer and all that comes from them belong to the thread that ma
 4. the Impeller context;
 5. the GL context.
 
-Releasing twice is not an error: the second time answers NIL. Using a released object signals `impeller-object-released`.
+Releasing twice is not an error: the second time answers NIL. Using a released object signals `impeller-object-released`; so does drawing with a renderer whose measurer you released. A release that was interrupted is finished by the next one.
 
 ### Known defect: a layer in the last frames
 
