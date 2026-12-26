@@ -16,8 +16,7 @@ It has no window and no event loop, and does not know ui-protocol. The caller ma
 
 ```lisp
 (impeller:with-impeller-float-traps
-  (impeller:with-impeller-handles
-      ((context :context (impeller:make-opengl-es-context resolver)))
+  (impeller:with-opengl-es-context (context resolver)
     (canvas-backend-impeller:with-impeller-renderer (renderer context resolver)
       (let* ((measurer (canvas:renderer-measurer renderer))
              (style (canvas:make-text-style :size 16))
@@ -41,7 +40,7 @@ Only measuring text needs no GL context: `(with-impeller-measurer (measurer) …
 
 ## What it does not draw
 
-Everything in canvas-protocol 0.12.0 is drawn except:
+Everything in canvas-protocol 0.14.0's draw lists is drawn except:
 
 | Feature | Where | Why |
 |---------|-------|-----|
@@ -79,7 +78,10 @@ A renderer, a measurer and all that comes from them belong to the thread that ma
 2. the renderer;
 3. display lists you kept;
 4. the Impeller context;
-5. the GL context.
+5. the framebuffers Impeller leaves behind;
+6. the GL context.
+
+`impeller:with-opengl-es-context` does 4 and 5 on every way out. For a context you release by hand, call `impeller:delete-leftover-framebuffers` after it, while the GL context is still current. Without step 5 the process can die, with no Lisp condition, when the GL context is destroyed soon after a `:layer` was drawn (seen with the NVIDIA driver, [cl-stack-impeller#4](https://github.com/egao1980/cl-stack-impeller/issues/4)).
 
 Releasing twice is not an error: the second time answers NIL. Using a released object signals `impeller-object-released`; so does drawing with a renderer whose measurer you released. A release that was interrupted is finished by the next one.
 
@@ -89,13 +91,16 @@ Releasing twice is not an error: the second time answers NIL. Using a released o
 
 Slanted and curved edges of rectangles, rounded rectangles, ovals, paths and lines have steps. Measured on the read-back pixels: a black triangle on white at 64 by 64 has two red values, 0 and 255, and so have a rounded rectangle, an oval, slanted lines and a turned rectangle; two letters have 17. Glyphs are antialiased. Rendering at `:scale 2` and making the picture smaller is up to you.
 
-### A layer in the last frames
-
-On the tested machine the process can die, with no Lisp condition, when the **GL context** is destroyed soon after a `:layer` was drawn. Impeller draws a layer into a framebuffer that it keeps for a few frames; releasing the Impeller context does not delete it, and the NVIDIA driver crashes on it. Until that is fixed in the layers below, draw at least five more pictures without a layer before releasing the Impeller context. This system does not do it for you. See [cl-stack-impeller#4](https://github.com/egao1980/cl-stack-impeller/issues/4).
-
 ## Tests
 
 `(asdf:test-system "canvas-backend-impeller")` opens hidden SDL windows and needs a GPU.
+
+## Versions
+
+| Version | Change |
+|---------|--------|
+| 0.1.1 | needs cl-stack-impeller 1.4.0.1, whose `with-opengl-es-context` lets the GL context go right after a `:layer` was drawn; tested with canvas-protocol 0.14.0 |
+| 0.1.0 | the first version |
 
 ## Licence
 

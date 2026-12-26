@@ -1,9 +1,8 @@
 (in-package #:canvas-backend-impeller/tests)
 
 ;;; canvas-protocol's 41 conformance cases on a real GPU. The verdict on a pixel is
-;;; canvas-protocol's judge alone. Its two text cases ask only where ink is and pass a
-;;; renderer that draws no glyphs (canvas-protocol#55): what text looks like is pinned in
-;;; text-test.lisp.
+;;; canvas-protocol's judge alone. Its two text cases want glyphs since 0.13.0; what text
+;;; looks like beyond that is pinned in text-test.lisp.
 
 (deftest draw-conformance
   (with-renderer (renderer)
