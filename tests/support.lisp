@@ -56,11 +56,10 @@ order. A window or a context that cannot be made is an error: never a skip."
 
 (defun call-with-impeller-context (function)
   "Call FUNCTION with an Impeller context on a hidden window's GL context. The Impeller
-context is released before the GL context goes."
+context is released, and the framebuffers it leaves deleted, before the GL context goes."
   (call-with-gl-window
    (lambda ()
-     (impeller:with-impeller-handles
-         ((context :context (impeller:make-opengl-es-context #'resolve)))
+     (impeller:with-opengl-es-context (context #'resolve)
        (funcall function context)))))
 
 (defun call-with-renderer (function &rest options)

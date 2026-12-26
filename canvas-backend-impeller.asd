@@ -1,12 +1,12 @@
 (defsystem "canvas-backend-impeller"
-  :version "0.1.0"
+  :version "0.1.1"
   :description "canvas-protocol draw lists drawn with Impeller: display lists, pixels read back, text measurement on Impeller paragraphs, images as textures"
   :author "Nikolai Matiushev"
   :license "MIT"
   ;; No window library here: the caller makes an OpenGL ES context current and gives a
-  ;; resolver (cl-stack-impeller's MAKE-OPENGL-ES-CONTEXT takes the same).
+  ;; resolver (cl-stack-impeller's WITH-OPENGL-ES-CONTEXT takes the same).
   :depends-on ((:version "canvas-protocol" "0.12.0")
-               (:version "cl-stack-impeller" "1.4.0.0")
+               (:version "cl-stack-impeller" "1.4.0.1")
                (:version "image-protocol" "0.4.0")
                ;; both come with cl-stack-impeller and canvas-protocol already
                "cffi"
@@ -27,6 +27,8 @@
 
 (defsystem "canvas-backend-impeller/tests"
   :depends-on ("canvas-backend-impeller"
+               ;; its conformance cases check that glyphs are drawn since 0.13.0
+               (:version "canvas-protocol" "0.13.0")
                ;; the hidden test window and its OpenGL ES context
                (:version "cl-stack-sdl3" "3.4.22.0")
                "cffi"

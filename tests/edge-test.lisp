@@ -79,9 +79,7 @@
 
 (deftest a-layer-holds-what-is-far-from-the-origin
   ;; The layer must not cut at the picture's own size: here its coordinates are negative and
-  ;; small. The frames after it matter to the teardown: Impeller keeps the layer's framebuffer
-  ;; for some frames, and a GL context destroyed with it alive kills the process. They go when
-  ;; https://github.com/egao1980/cl-stack-impeller/issues/4 is fixed.
+  ;; small. It is in the last frame before the teardown on purpose.
   (with-renderer (renderer)
     (let ((pixels (pixels-of renderer
                              (on-white 64 64
@@ -93,9 +91,7 @@
                              64 64)))
       (ok (mix-p pixels 16 16 *white* *rust* 1/2))
       (ok (mix-p pixels 32 32 *white* *azure* 1/2) "the layer is one picture")
-      (ok (mix-p pixels 48 48 *white* *azure* 1/2)))
-    (dotimes (frame 8)
-      (setf *sink* (pixels-of renderer (on-white 64 64) 64 64)))))
+      (ok (mix-p pixels 48 48 *white* *azure* 1/2)))))
 
 (deftest images-of-every-pixel-format
   (with-renderer (renderer)
