@@ -5,7 +5,7 @@
                     (#:ffi #:cl-stack-impeller.ffi)
                     (#:image #:image-protocol)
                     (#:bt #:bordeaux-threads))
-  (:documentation "canvas-protocol draw lists drawn with Impeller: a renderer (display lists, pixels read back), a text measurer on Impeller paragraphs, images as textures. No window: the caller makes an OpenGL ES context current and gives a resolver. Contract: cl-stack docs/capabilities/ui.md, 'UI2 contract'.")
+  (:documentation "canvas-protocol draw lists drawn with Impeller: a renderer (display lists, pixels read back), a text measurer on Impeller paragraphs, images as textures. No window: the caller makes an OpenGL ES context current and gives a resolver, or draws with Metal. Contract: cl-stack docs/capabilities/ui.md, 'UI2 contract'.")
   (:export
    ;; conditions
    #:impeller-canvas-error
@@ -25,6 +25,8 @@
    #:draw-list-display-list
    #:render-draw-list-pixels
    #:render-draw-list-image
+   #:metal-layer
+   #:metal-layer-pointer
    ;; images as textures
    #:impeller-texture
    #:impeller-texture-width

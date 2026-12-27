@@ -2,22 +2,22 @@
 
 Draws [canvas-protocol](https://github.com/egao1980/canvas-protocol) draw lists with Impeller ([cl-stack-impeller](https://github.com/egao1980/cl-stack-impeller)):
 
-- a draw list to pixels, to an image, to a GL framebuffer, or to an Impeller display list;
+- a draw list to pixels, to an image, to a GL framebuffer, to a Metal layer, or to an Impeller display list;
 - text measured on the same Impeller paragraphs that are drawn, so glyphs are where the measurer's boxes are;
 - [image-protocol](https://github.com/egao1980/image-protocol) images as textures.
 
-It has no window and no event loop, and does not know ui-protocol. The caller makes an OpenGL ES 3 context current and gives a function that finds GL functions by name. This is slice UI2 of the self-drawn backend ([cl-stack#1237](https://github.com/egao1980/cl-stack/issues/1237)); the contract is in [ui.md](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/ui.md#self-drawn-backend-on-impeller-ui).
+It has no window and no event loop, and does not know ui-protocol. On Windows and Linux the caller makes an OpenGL ES 3 context current and gives a function that finds GL functions by name; on macOS it says `:metal`. This is slice UI2 of the self-drawn backend ([cl-stack#1237](https://github.com/egao1980/cl-stack/issues/1237)); the contract is in [ui.md](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/ui.md#self-drawn-backend-on-impeller-ui).
 
-**Tested on Windows x86-64 and SBCL, one machine** (NVIDIA, the driver's OpenGL ES). Nothing is known about others.
+**Tested on Windows x86-64 and SBCL, one machine** (NVIDIA GeForce RTX 3060, the driver's OpenGL ES). The suite is written for Linux and macOS too and has not run there yet.
 
 ## Example
 
-`resolver` is a function from a GL function's name to its address, such as one that calls `SDL_GL_GetProcAddress`. An OpenGL ES 3 context is current on this thread.
+`graphics` is `:metal` on macOS. Elsewhere it is a function from a GL function's name to its address, such as one that calls `SDL_GL_GetProcAddress`, and an OpenGL ES 3 context is current on this thread.
 
 ```lisp
 (impeller:with-impeller-float-traps
-  (impeller:with-opengl-es-context (context resolver)
-    (canvas-backend-impeller:with-impeller-renderer (renderer context resolver)
+  (impeller:with-impeller-context (context graphics)
+    (canvas-backend-impeller:with-impeller-renderer (renderer context graphics)
       (let* ((measurer (canvas:renderer-measurer renderer))
              (style (canvas:make-text-style :size 16))
              (width (canvas:with-text-layout (layout measurer "Hello" style)
@@ -35,6 +35,10 @@ It has no window and no event loop, and does not know ui-protocol. The caller ma
 (`impeller` is `cl-stack-impeller`, `canvas` is `canvas-protocol`.)
 
 To draw into a window, give `canvas:render-draw-list` the framebuffer's name, 0, with `:width` and `:height` in pixels; the framebuffer is cleared first and stays bound. Give its true size and a name that exists: neither is checked, and with another height the picture is moved or missing (a window being resized). `render-draw-list-pixels` and `render-draw-list-image` leave framebuffer 0 bound, whatever was bound before. Given a display-list builder it appends to that. `draw-list-display-list` answers a display list to keep.
+
+On macOS give it the window's `CAMetalLayer`, `(canvas-backend-impeller:metal-layer pointer)`, with `:width` and `:height` in pixels; the picture is presented. The wrapper is needed because a plain pointer is a display-list builder.
+
+`render-draw-list` answers two values: the list as it was drawn, and T, or NIL when the layer had no drawable (its window may be covered). Then nothing was drawn and the frame is still owed. The call can wait up to a second for a drawable. A target of the other graphics interface is a `type-error`.
 
 Only measuring text needs no GL context: `(with-impeller-measurer (measurer) …)`.
 
@@ -54,7 +58,7 @@ A dashed line of more than 100,000 dashes signals `impeller-canvas-error`, also 
 ## Text
 
 - The first installed family of a style is used. Impeller cannot be asked for its fonts, so a family counts as installed when a fixed text is not as wide in it as in the default font.
-- `*generic-font-families*` says what `serif`, `monospace` and the like stand for. When none of a generic name's families is installed, the walk goes on with the style's next family. An entry without families, as `sans-serif` has at first, is Impeller's default font and ends the walk.
+- `*generic-font-families*` says what `serif`, `monospace` and the like stand for: fonts of Windows, macOS and Linux, in that order. When none of a generic name's families is installed, the walk goes on with the style's next family. An entry without families, as `sans-serif` has at first, is Impeller's default font and ends the walk.
 - Every index is a Lisp string index. `:line-height` is a multiple of the size, as canvas-protocol defines it.
 
 - The ink of a glyph can reach a few pixels outside its box and the layout's: a `j` at the start of a line, an italic `f` (2 and 5 pixels at size 20). Do not clip a text to its own layout without some room.
@@ -81,7 +85,7 @@ A renderer, a measurer and all that comes from them belong to the thread that ma
 5. the framebuffers Impeller leaves behind;
 6. the GL context.
 
-`impeller:with-opengl-es-context` does 4 and 5 on every way out. For a context you release by hand, call `impeller:delete-leftover-framebuffers` after it, while the GL context is still current. Without step 5 the process can die, with no Lisp condition, when the GL context is destroyed soon after a `:layer` was drawn (seen with the NVIDIA driver, [cl-stack-impeller#4](https://github.com/egao1980/cl-stack-impeller/issues/4)).
+`impeller:with-impeller-context` does 4 and 5 on every way out; with Metal there is no 5 and no 6. For a context you release by hand, call `impeller:delete-leftover-framebuffers` after it, while the GL context is still current. Without step 5 the process can die, with no Lisp condition, when the GL context is destroyed soon after a `:layer` was drawn (seen with the NVIDIA driver, [cl-stack-impeller#4](https://github.com/egao1980/cl-stack-impeller/issues/4)).
 
 Releasing twice is not an error: the second time answers NIL. Using a released object signals `impeller-object-released`; so does drawing with a renderer whose measurer you released. A release that was interrupted is finished by the next one.
 
@@ -93,12 +97,13 @@ Slanted and curved edges of rectangles, rounded rectangles, ovals, paths and lin
 
 ## Tests
 
-`(asdf:test-system "canvas-backend-impeller")` opens hidden SDL windows and needs a GPU.
+`(asdf:test-system "canvas-backend-impeller")` opens hidden SDL windows and needs an OpenGL ES driver. On macOS it opens none and draws with Metal; cases about OpenGL ES itself skip there, those about a Metal layer elsewhere. By hand on Linux and macOS: `gh workflow run platforms.yml`.
 
 ## Versions
 
 | Version | Change |
 |---------|--------|
+| 0.2.0 | Metal: `:metal` where a resolver was given, `metal-layer` as a target, a second value of `render-draw-list`; macOS and Linux fonts for the generic families; needs cl-stack-impeller 1.4.0.3 |
 | 0.1.1 | needs cl-stack-impeller 1.4.0.1, whose `with-opengl-es-context` lets the GL context go right after a `:layer` was drawn; tested with canvas-protocol 0.14.0 |
 | 0.1.0 | the first version |
 

@@ -1,12 +1,12 @@
 (defsystem "canvas-backend-impeller"
-  :version "0.1.1"
+  :version "0.2.0"
   :description "canvas-protocol draw lists drawn with Impeller: display lists, pixels read back, text measurement on Impeller paragraphs, images as textures"
   :author "Nikolai Matiushev"
   :license "MIT"
   ;; No window library here: the caller makes an OpenGL ES context current and gives a
-  ;; resolver (cl-stack-impeller's WITH-OPENGL-ES-CONTEXT takes the same).
+  ;; resolver, or says :METAL (cl-stack-impeller's WITH-IMPELLER-CONTEXT takes the same).
   :depends-on ((:version "canvas-protocol" "0.12.0")
-               (:version "cl-stack-impeller" "1.4.0.1")
+               (:version "cl-stack-impeller" "1.4.0.3")
                (:version "image-protocol" "0.4.0")
                ;; both come with cl-stack-impeller and canvas-protocol already
                "cffi"
@@ -30,7 +30,7 @@
                ;; its conformance cases check that glyphs are drawn since 0.13.0
                (:version "canvas-protocol" "0.13.0")
                ;; the hidden test window and its OpenGL ES context
-               (:version "cl-stack-sdl3" "3.4.22.0")
+               (:version "cl-stack-sdl3" "3.4.22.4")
                "cffi"
                (:version "bordeaux-threads" "0.9.4")
                (:version "rove" "0.15.1")
@@ -50,7 +50,8 @@
                ;; the solver's own, after the sealed ones
                (:file "edge-test")
                (:file "review-test")
-               (:file "review2-test"))
+               (:file "review2-test")
+               (:file "metal-test"))
   :perform (test-op (o c)
                     (unless (symbol-call :rove :run c)
                       (error "tests failed for ~A" (component-name c)))))

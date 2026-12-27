@@ -10,7 +10,8 @@ RENDERER's release."))
 
 (defclass impeller-renderer (owned canvas:draw-renderer)
   ((context :initarg :context :reader impeller-renderer-context)
-   (resolver :initarg :resolver :reader renderer-resolver)
+   (graphics :initarg :graphics :reader renderer-graphics
+             :documentation "The GL resolver, or :METAL.")
    (measurer :initform (make-impeller-measurer) :reader canvas:renderer-measurer)
    (framebuffer :initform nil :accessor renderer-framebuffer)
    (framebuffers-made :initform 0 :accessor renderer-framebuffers-made)
@@ -26,18 +27,19 @@ RENDERER's release."))
   (:documentation "A canvas-protocol draw renderer on an Impeller context. See
 MAKE-IMPELLER-RENDERER."))
 
-(defun make-impeller-renderer (context resolver &key (paragraph-cache-size 256))
+(defun make-impeller-renderer (context graphics &key (paragraph-cache-size 256))
   "A renderer on CONTEXT, an Impeller context that stays the caller's; a NULL one is refused when
-it is first needed. RESOLVER is a function of a GL function's name that answers its address, as
-CL-STACK-IMPELLER:MAKE-OPENGL-ES-CONTEXT takes it. At most PARAGRAPH-CACHE-SIZE laid out texts
-are kept between draw lists. The calling thread owns the renderer. Release it, before CONTEXT,
-with RELEASE-IMPELLER-RENDERER."
+it is first needed. GRAPHICS is what CONTEXT was made for, as
+CL-STACK-IMPELLER:MAKE-IMPELLER-CONTEXT takes it: a resolver, a function of a GL function's name
+that answers its address, or :METAL. At most PARAGRAPH-CACHE-SIZE laid out texts are kept
+between draw lists. The calling thread owns the renderer. Release it, before CONTEXT, with
+RELEASE-IMPELLER-RENDERER."
   (check-type context cffi:foreign-pointer)
-  (check-type resolver (or function symbol))
+  (check-type graphics (or function symbol))
   (check-type paragraph-cache-size (integer 0))
   (impeller:with-impeller-float-traps
-    (make-instance 'impeller-renderer :context context :resolver resolver
-                                      :paragraph-cache-size paragraph-cache-size)))
+      (make-instance 'impeller-renderer :context context :graphics graphics
+                                        :paragraph-cache-size paragraph-cache-size)))
 
 (defun drawing-context (renderer)
   "RENDERER's Impeller context, where Impeller is going to use it. A renderer on a NULL context
@@ -66,11 +68,11 @@ time, then NIL."
   (release-owned (canvas:renderer-measurer renderer))
   (drop-framebuffer renderer))
 
-(defmacro with-impeller-renderer ((variable context resolver &rest options) &body body)
+(defmacro with-impeller-renderer ((variable context graphics &rest options) &body body)
   "Run BODY with VARIABLE bound to a renderer made with MAKE-IMPELLER-RENDERER from CONTEXT,
-RESOLVER and OPTIONS, released on every way out."
+GRAPHICS and OPTIONS, released on every way out."
   (let ((renderer (gensym "RENDERER")))
-    `(let ((,renderer (make-impeller-renderer ,context ,resolver ,@options)))
+    `(let ((,renderer (make-impeller-renderer ,context ,graphics ,@options)))
        (unwind-protect (let ((,variable ,renderer)) ,@body)
          (release-impeller-renderer ,renderer)))))
 
@@ -149,43 +151,63 @@ are laid out with it."
     (checked-handle (ffi:impeller-display-list-builder-create-display-list-new builder)
                     "ImpellerDisplayListBuilderCreateDisplayListNew")))
 
-(defun draw-on-framebuffer (renderer context prepared scale name width height)
-  "Draw PREPARED on the GL framebuffer NAME of WIDTH by HEIGHT pixels, and flush. CONTEXT is
-RENDERER's DRAWING-CONTEXT."
+(defun draw-prepared (renderer context prepared scale target width height)
+  "Draw PREPARED on TARGET as CL-STACK-IMPELLER:DRAW-DISPLAY-LIST takes and answers it. CONTEXT
+is RENDERER's DRAWING-CONTEXT."
   (impeller:with-impeller-handles
       ((display-list :display-list (compile-display-list renderer prepared scale)))
-    (with-foreign-structs ((size ffi:impeller-i-size :width width :height height))
-      (impeller:with-impeller-handles
-          ((surface :surface (ffi:impeller-surface-create-wrapped-fbo-new
-                              context name ffi:+impeller-pixel-format-rgba8888+ size)))
-        (unless (ffi:impeller-surface-draw-display-list surface display-list)
-          (error 'impeller:impeller-call-error
-                 :function "ImpellerSurfaceDrawDisplayList"))))))
+    (impeller:draw-display-list context target display-list :width width :height height)))
 
 ;;; --- the entries ---
 
+(defstruct (metal-layer (:constructor %make-metal-layer (pointer)) (:copier nil) (:predicate nil))
+  "A target of RENDER-DRAW-LIST: see the function METAL-LAYER."
+  (pointer nil :read-only t))
+
+(defun metal-layer (pointer)
+  "The CAMetalLayer at POINTER, such as a window library gives for its window, as a target of
+RENDER-DRAW-LIST. A plain pointer is a display-list builder there. The layer stays the
+caller's and must live as long as it is drawn to."
+  (check-type pointer native-handle)
+  (%make-metal-layer pointer))
+
 (defmethod canvas:render-draw-list ((renderer impeller-renderer) draw-list target
                                     &key (scale 1) width height &allow-other-keys)
-  "TARGET is an Impeller display-list builder (a foreign pointer), which gets the picture
-between a save and a restore, or the name of a GL framebuffer (0: the window's), which is
-cleared and drawn. WIDTH and HEIGHT are that framebuffer's true size in pixels: neither they nor
-that the name exists is checked. It stays bound. SCALE is pixels a unit. -> the list as drawn."
+  "TARGET is one of
+- an Impeller display-list builder (a foreign pointer), which gets the picture between a save
+  and a restore;
+- the name of a GL framebuffer (0: the window's), which is cleared and drawn. WIDTH and HEIGHT
+  are its true size in pixels: neither they nor that the name exists is checked. It stays
+  bound;
+- a METAL-LAYER, for a renderer made with :METAL. Its next drawable gets the size WIDTH by
+  HEIGHT pixels, is drawn and presented.
+SCALE is pixels a unit. -> the list as drawn, and whether it was: NIL when the layer had no
+drawable, so that the caller still owes this frame, else T."
   (with-entry (renderer)
     (check-type scale (real (0)))
-    (check-type target (or native-handle (integer 0)))
-    (when (integerp target)
-      (check-type width (integer 1))
-      (check-type height (integer 1)))
-    (let ((prepared (prepare renderer draw-list)))
-      (if (integerp target)
-          (draw-on-framebuffer renderer (drawing-context renderer) prepared scale
-                               target width height)
-          (impeller:with-impeller-handles
-              ((display-list :display-list (compile-display-list renderer prepared scale)))
-            (ffi:impeller-display-list-builder-save target)
-            (ffi:impeller-display-list-builder-draw-display-list target display-list 1f0)
-            (ffi:impeller-display-list-builder-restore target)))
-      prepared)))
+    (if (eq :metal (renderer-graphics renderer))
+        (check-type target (or native-handle metal-layer))
+        (check-type target (or native-handle (integer 0))))
+    (let ((builder-p (cffi:pointerp target)))
+      (unless builder-p
+        (check-type width (integer 1))
+        (check-type height (integer 1)))
+      (let ((prepared (prepare renderer draw-list)))
+        (values prepared
+                (if builder-p
+                    (impeller:with-impeller-handles
+                        ((display-list :display-list
+                                       (compile-display-list renderer prepared scale)))
+                      (ffi:impeller-display-list-builder-save target)
+                      (ffi:impeller-display-list-builder-draw-display-list
+                       target display-list 1f0)
+                      (ffi:impeller-display-list-builder-restore target)
+                      t)
+                    (draw-prepared renderer (drawing-context renderer) prepared scale
+                                   (if (typep target 'metal-layer)
+                                       (metal-layer-pointer target)
+                                       target)
+                                   width height)))))))
 
 (defun draw-list-display-list (renderer draw-list &key (scale 1))
   "DRAW-LIST at SCALE pixels a unit as an Impeller display list: immutable, to draw as often as
@@ -205,7 +227,7 @@ Impeller context."
         framebuffer
         (progn
           (drop-framebuffer renderer)
-          (setf framebuffer (impeller:make-framebuffer (renderer-resolver renderer) width height)
+          (setf framebuffer (impeller:make-framebuffer (renderer-graphics renderer) width height)
                 (renderer-framebuffer renderer) framebuffer)
           (incf (renderer-framebuffers-made renderer))
           framebuffer))))
@@ -226,8 +248,7 @@ nothing is drawn. Framebuffer 0 is bound afterwards."
            (framebuffer (ensure-framebuffer renderer columns rows)))
       (unwind-protect
            (progn
-             (draw-on-framebuffer renderer context prepared scale
-                                  (impeller:framebuffer-name framebuffer) columns rows)
+             (draw-prepared renderer context prepared scale framebuffer nil nil)
              (impeller:read-framebuffer framebuffer))
         (impeller:unbind-framebuffer framebuffer)))))
 

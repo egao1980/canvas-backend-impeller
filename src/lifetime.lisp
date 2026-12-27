@@ -22,14 +22,15 @@
     (error 'impeller-object-released :object object)))
 
 (defmacro with-entry ((object) &body body)
-  "Run BODY as an entry that uses OBJECT: float traps masked, the thread checked, then that
-OBJECT is not released."
+  "Run BODY as an entry that uses OBJECT: float traps masked, in an autorelease pool on macOS,
+the thread checked, then that OBJECT is not released."
   (let ((object-variable (gensym "OBJECT")))
     `(let ((,object-variable ,object))
        (impeller:with-impeller-float-traps
-         (check-thread ,object-variable)
-         (check-live ,object-variable)
-         ,@body))))
+           (impeller:with-metal-autorelease-pool
+               (check-thread ,object-variable)
+             (check-live ,object-variable)
+             ,@body)))))
 
 (defgeneric free-parts (object)
   (:documentation "Free what OBJECT holds. A second call after an interrupted one frees the
@@ -67,5 +68,6 @@ is also how an owner releases its parts, after the one check of its own entry."
 (defun release-entry (object)
   "The release of OBJECT a caller can reach: float traps masked, the thread checked once."
   (impeller:with-impeller-float-traps
-      (check-thread object)
-    (release-owned object)))
+      (impeller:with-metal-autorelease-pool
+          (check-thread object)
+        (release-owned object))))
