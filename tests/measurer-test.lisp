@@ -106,22 +106,22 @@
 
 (deftest families-are-walked
   (backend:with-impeller-measurer (measurer)
-    (let ((sample "iiiiWWWW mmmm"))
-      (let ((consolas (width-of measurer sample (style :size 16 :families '("Consolas"))))
-            (default (width-of measurer sample (style :size 16 :families '("sans-serif")))))
-        (ok (/= consolas default) "Consolas is installed and is not the default font")
-        (ok (= consolas
-               (width-of measurer sample
-                         (style :size 16 :families '("No Such Family 3f8e" "Consolas"))))
-            "a family that is not installed is passed over")
-        (ok (= default
-               (width-of measurer sample (style :size 16 :families '("No Such Family 3f8e"))))
-            "nothing installed: the default font")
-        (ok (= consolas
-               (width-of measurer sample
-                         (style :size 16 :families '("No Such Family 3f8e" "monospace"
-                                                     "Times New Roman"))))
-            "a generic name ends the walk")))))
+    (let* ((sample "iiiiWWWW mmmm")
+           (family (monospace-family measurer))
+           (monospace (width-of measurer sample (style :size 16 :families (list family))))
+           (default (width-of measurer sample (style :size 16 :families '("sans-serif")))))
+      (ok (/= monospace default) (format nil "~A is installed and is not the default font" family))
+      (ok (= monospace
+             (width-of measurer sample
+                       (style :size 16 :families (list "No Such Family 3f8e" family))))
+          "a family that is not installed is passed over")
+      (ok (= default
+             (width-of measurer sample (style :size 16 :families '("No Such Family 3f8e"))))
+          "nothing installed: the default font")
+      (ok (= monospace
+             (width-of measurer sample
+                       (style :size 16 :families '("No Such Family 3f8e" "monospace" "serif"))))
+          "a generic name ends the walk"))))
 
 (deftest generic-families-are-data
   (backend:with-impeller-measurer (measurer)
@@ -131,7 +131,7 @@
       (ok (assoc "sans-serif" backend:*generic-font-families* :test #'string=))
       (ok (assoc "serif" backend:*generic-font-families* :test #'string=))
       (let ((before (width-of measurer "iiii" mono)))
-        (let ((backend:*generic-font-families* '(("monospace") ("fancy-3f8e" "Consolas"))))
+        (let ((backend:*generic-font-families* `(("monospace") ("fancy-3f8e" ,(monospace-family measurer)))))
           (ok (/= (width-of measurer "iiii" mono) (width-of measurer "WWWW" mono))
               "monospace with no families is the default font")
           (ok (= (width-of measurer "iiii" fancy) (width-of measurer "WWWW" fancy))

@@ -18,6 +18,15 @@
   (canvas:with-text-layout (layout measurer string style wrap-width)
     (canvas:text-layout-width layout)))
 
+(defun monospace-family (measurer)
+  "The family that \"monospace\" stands for on this machine: the first of its list that is
+installed. Every platform the tests run on has one, and its default font is another."
+  (flet ((width (&rest families)
+           (width-of measurer "iiiiWWWW mmmm" (style :size 16 :families families))))
+    (or (find-if (lambda (family) (/= (width family) (width "No Such Family 3f8e")))
+                 (rest (assoc "monospace" backend:*generic-font-families* :test #'string=)))
+        (error "no monospaced family of *GENERIC-FONT-FAMILIES* is installed"))))
+
 (defun box-of (layout index)
   "The box of INDEX as a list (x y width height)."
   (values (canvas:text-index-box layout index)))
@@ -117,18 +126,10 @@ rounded outward: (left top width height)."
 
 (defun draw-display-list (context display-list width height)
   "Draw DISPLAY-LIST into a framebuffer of the test's own -> its pixels, row 0 the top."
-  (let ((framebuffer (impeller:make-framebuffer #'resolve width height)))
+  (let ((framebuffer (impeller:make-framebuffer (graphics) width height)))
     (unwind-protect
-         (cffi:with-foreign-object (size '(:struct ffi:impeller-i-size))
-           (setf (cffi:foreign-slot-value size '(:struct ffi:impeller-i-size) :width) width
-                 (cffi:foreign-slot-value size '(:struct ffi:impeller-i-size) :height) height)
-           (impeller:bind-framebuffer framebuffer)
-           (impeller:with-impeller-handles
-               ((surface :surface (ffi:impeller-surface-create-wrapped-fbo-new
-                                   context (impeller:framebuffer-name framebuffer)
-                                   ffi:+impeller-pixel-format-rgba8888+ size)))
-             (unless (ffi:impeller-surface-draw-display-list surface display-list)
-               (error "ImpellerSurfaceDrawDisplayList answered false")))
+         (progn
+           (impeller:draw-display-list context framebuffer display-list)
            (impeller:read-framebuffer framebuffer))
       (impeller:destroy-framebuffer framebuffer))))
 
