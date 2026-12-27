@@ -81,6 +81,34 @@
 
 ;;; --- on macOS ---
 
+(defun deviations (renderer case-name color left top)
+  "How far the red of 8 rows of 8 pixels from (LEFT, TOP) is from COLOR, (red green blue), in
+the picture of a conformance case. A list where the channels differ in it."
+  (let* ((case (find case-name
+                     (canvas:draw-conformance-cases :measurer (canvas:renderer-measurer renderer)
+                                                    :image #'description-image)
+                     :key (lambda (case) (getf case :name))))
+         (pixels (pixels-of renderer (getf case :draw-list) (getf case :width) (getf case :height))))
+    (loop for row from top below (+ top 8)
+          collect (loop for column from left below (+ left 8)
+                        collect (let ((away (mapcar #'- (butlast (pixel pixels column row)) color)))
+                                  (if (apply #'= away) (first away) away))))))
+
+(deftest-metal a-gradient-is-dithered
+  ;; Where a gradient has one colour, Impeller's Metal shaders still move each pixel a little,
+  ;; by its place in an 8 by 8 cell; with OpenGL ES the colour is exact.
+  (with-renderer (renderer)
+    (loop for (name color left top) in '((:linear-gradient-ends (200 40 20) 8 24)
+                                         (:linear-gradient-ends (200 40 20) 8 32)
+                                         (:linear-gradient-ends (20 40 200) 48 32))
+          for cell = (deviations renderer name color left top)
+          for all = (reduce #'append cell)
+          do (ok (and (every #'integerp all) (every (lambda (away) (<= (abs away) 2)) all))
+                 (format nil "~(~A~) from ~D ~D: at most 2 away, all channels alike:~{~%  ~{~3D~}~}"
+                         name left top cell))
+             (ok (<= (abs (/ (reduce #'+ all) 64)) 1/2)
+                 (format nil "on average ~F" (/ (reduce #'+ all) 64.0))))))
+
 (deftest-metal a-layer-as-target
   (call-with-layer
    (lambda () (objc-class "CAMetalLayer"))
