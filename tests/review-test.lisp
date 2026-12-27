@@ -5,7 +5,7 @@
 (defun make-renderer-without-context ()
   "A renderer that can measure and compile text, and needs no window: its Impeller context is
 NULL, so it has no textures and draws on no framebuffer."
-  (backend:make-impeller-renderer (cffi:null-pointer) #'resolve))
+  (backend:make-impeller-renderer (cffi:null-pointer) (graphics)))
 
 (defun make-deep-image ()
   "An image of 16 bits a sample, which the renderer refuses when it comes to it."
@@ -71,7 +71,7 @@ THUNK at the next one. -> a list: THUNK's value or :GIVEN-UP, and how many were 
   (call-with-impeller-context
    (lambda (context)
      (let ((renderer (in-other-thread
-                      (lambda () (backend:make-impeller-renderer context #'resolve)))))
+                      (lambda () (backend:make-impeller-renderer context (graphics))))))
        (destructuring-bind (textures signals)
            (call-continuing
             (lambda ()
@@ -104,7 +104,7 @@ THUNK at the next one. -> a list: THUNK's value or :GIVEN-UP, and how many were 
              (ok (null (backend:release-impeller-measurer measurer))
                  "and nothing is left of the measurer"))))
 
-(deftest a-picture-that-fails-leaves-no-framebuffer-bound
+(deftest-gl a-picture-that-fails-leaves-no-framebuffer-bound
   (with-renderer (renderer)
     (ok (signals (pixels-of renderer
                             (on-white 8 8 (canvas:draw-image (make-deep-image) 0 0 1 1)) 8 8)
@@ -131,12 +131,13 @@ THUNK at the next one. -> a list: THUNK's value or :GIVEN-UP, and how many were 
   (backend:with-impeller-measurer (measurer)
     (flet ((width (&rest families)
              (width-of measurer "iiiiWWWW mmmm" (style :size 16 :families families))))
-      (let ((consolas (width "Consolas"))
-            (default (width "No Such Family 3f8e"))
-            (backend:*generic-font-families* '(("monospace" "No Such Family 3f8e")
-                                               ("sans-serif"))))
-        (ok (/= consolas default))
-        (ok (= consolas (width "monospace" "Consolas")) "the walk goes on")
+      (let* ((family (monospace-family measurer))
+             (monospace (width family))
+             (default (width "No Such Family 3f8e"))
+             (backend:*generic-font-families* '(("monospace" "No Such Family 3f8e")
+                                                ("sans-serif"))))
+        (ok (/= monospace default))
+        (ok (= monospace (width "monospace" family)) "the walk goes on")
         (ok (= default (width "monospace")) "to the default font when nothing follows")
-        (ok (= default (width "sans-serif" "Consolas"))
+        (ok (= default (width "sans-serif" family))
             "a generic name without families is the default font, which is always there")))))

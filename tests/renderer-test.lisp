@@ -16,7 +16,7 @@
 (deftest renderer-kind
   (call-with-impeller-context
    (lambda (context)
-     (backend:with-impeller-renderer (renderer context #'resolve)
+     (backend:with-impeller-renderer (renderer context (graphics))
        (ok (typep renderer 'backend:impeller-renderer))
        (ok (typep renderer 'canvas:draw-renderer))
        (ok (eq context (backend:impeller-renderer-context renderer)))
@@ -187,7 +187,7 @@
              (ok (equal *azure-pixel* (pixel pixels 23 7)))
              (ok (equal '(0 0 0 0) (pixel pixels 24 8))))))))))
 
-(deftest a-framebuffer-as-target
+(deftest-gl a-framebuffer-as-target
   (with-renderer (renderer)
     (let ((framebuffer (impeller:make-framebuffer #'resolve 32 32)))
       (unwind-protect
@@ -261,16 +261,16 @@
         (dotimes (time 3)
           (setf *sink* (pixels-of renderer (on-white 16 16 (rust-square)) 16 16)))
         (ok (equal '(1 1) (list (alive) (made))) "three pictures of one size: one framebuffer")
-        (ok (= (1+ names) (gl-live-names "glIsFramebuffer")) "and the GL context says so")
+        (unless (metal-p) (ok (= (1+ names) (gl-live-names "glIsFramebuffer")) "and the GL context says so"))
         (setf *sink* (pixels-of renderer (on-white 24 16 (rust-square)) 24 16))
         (ok (equal '(1 2) (list (alive) (made))) "another size replaces it")
         (setf *sink* (pixels-of renderer (on-white 24 16 (rust-square)) 24 16 :scale 2))
         (ok (equal '(1 3) (list (alive) (made))) "the size in pixels counts")
         (setf *sink* (pixels-of renderer (on-white 24 16 (rust-square)) 48 32))
         (ok (equal '(1 3) (list (alive) (made))) "48 by 32 pixels again: the same framebuffer")
-        (ok (= (1+ names) (gl-live-names "glIsFramebuffer")))
+        (unless (metal-p) (ok (= (1+ names) (gl-live-names "glIsFramebuffer"))))
         (ok (eq t (backend:release-impeller-renderer renderer)))
-        (ok (= names (gl-live-names "glIsFramebuffer"))
+        (ok (eql names (gl-live-names "glIsFramebuffer"))
             "the release takes the framebuffer out of the GL context")))))
 
 (deftest drawing-again-holds-nothing-more
@@ -294,8 +294,8 @@
           (setf *sink* (pixels-of renderer list 96 64)))
         (ok (equal resources (backend:impeller-renderer-resources renderer))
             (format nil "the renderer holds what it held: ~S" resources))
-        (ok (= framebuffers (gl-live-names "glIsFramebuffer")))
-        (ok (= textures (gl-live-names "glIsTexture")))
+        (ok (eql framebuffers (gl-live-names "glIsFramebuffer")))
+        (ok (eql textures (gl-live-names "glIsTexture")))
         (ok (equal '(1 1 2 1 0)
                    (list (getf resources :framebuffers) (getf resources :framebuffers-made)
                          (getf resources :textures) (getf resources :paragraphs)
@@ -339,7 +339,7 @@ rectangle); one paragraph; no layout")))))
 (deftest releasing-a-renderer
   (call-with-impeller-context
    (lambda (context)
-     (let* ((renderer (backend:make-impeller-renderer context #'resolve))
+     (let* ((renderer (backend:make-impeller-renderer context (graphics)))
             (measurer (canvas:renderer-measurer renderer))
             (layout (canvas:layout-text measurer "ab" (style) nil))
             (texture (backend:image-texture renderer (make-rgba-image 1 1 '((1 2 3 255))))))
@@ -373,7 +373,7 @@ rectangle); one paragraph; no layout")))))
   (call-with-impeller-context
    (lambda (context)
      (let ((kept nil))
-       (backend:with-impeller-renderer (renderer context #'resolve :paragraph-cache-size 0)
+       (backend:with-impeller-renderer (renderer context (graphics) :paragraph-cache-size 0)
          (setf kept renderer)
          (setf *sink* (pixels-of renderer
                                  (on-white 32 16 (canvas:draw-text "a" 2 2 (style))) 32 16))
@@ -384,7 +384,7 @@ rectangle); one paragraph; no layout")))))
        (ok (null (backend:release-impeller-renderer kept)))
        (ok (typep (condition-of
                    (lambda ()
-                     (backend:with-impeller-renderer (renderer context #'resolve)
+                     (backend:with-impeller-renderer (renderer context (graphics))
                        (setf kept renderer)
                        (error "out"))))
                   'simple-error))

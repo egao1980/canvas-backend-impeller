@@ -18,6 +18,21 @@
   "The resolver given to the renderer: the GL function NAME of the current context."
   (sdl:sdl-gl-get-proc-address name))
 
+(defun metal-p ()
+  "Whether the tests draw with Metal: on macOS, which has no OpenGL ES."
+  (uiop:os-macosx-p))
+
+(defun graphics ()
+  "What the renderer is given: the resolver, or :METAL."
+  (if (metal-p) :metal #'resolve))
+
+(defmacro deftest-gl (name &body body)
+  "DEFTEST of a case about OpenGL ES itself."
+  `(deftest ,name
+     (if (metal-p)
+         (skip "macOS has no OpenGL ES")
+         (progn ,@body))))
+
 (defun call-with-gl-window (function)
   "Call FUNCTION with a hidden SDL window whose OpenGL ES 3.0 context is current on this
 thread, float traps masked. The context, the window and SDL go on every way out, in that
@@ -29,6 +44,8 @@ order. A window or a context that cannot be made is an error: never a skip."
         (sdl3:open-sdl3 :subsystems '(:video :events))
         (unwind-protect
              (progn
+               ;; As a host on Linux does it: EGL under X11 too, where SDL would take GLX.
+               (when (uiop:os-unix-p) (sdl:sdl-set-hint "SDL_VIDEO_FORCE_EGL" "1"))
                (sdl:sdl-gl-reset-attributes)
                (unless (and (sdl:sdl-gl-set-attribute sdl:+sdl-gl-context-profile-mask+
                                                       sdl:+sdl-gl-context-profile-es+)
@@ -54,12 +71,19 @@ order. A window or a context that cannot be made is an error: never a skip."
                    (sdl:sdl-destroy-window window))))
           (sdl3:close-sdl3)))))))
 
+(defun call-with-graphics (function)
+  "Call FUNCTION where (GRAPHICS) can draw: Metal needs no window."
+  (if (metal-p)
+      (impeller:call-with-impeller-float-traps function)
+      (call-with-gl-window function)))
+
 (defun call-with-impeller-context (function)
-  "Call FUNCTION with an Impeller context on a hidden window's GL context. The Impeller
-context is released, and the framebuffers it leaves deleted, before the GL context goes."
-  (call-with-gl-window
+  "Call FUNCTION with an Impeller context: Metal's, or one on a hidden window's GL context.
+The Impeller context is released, and the framebuffers it leaves deleted, before the GL
+context goes."
+  (call-with-graphics
    (lambda ()
-     (impeller:with-opengl-es-context (context #'resolve)
+     (impeller:with-impeller-context (context (graphics))
        (funcall function context)))))
 
 (defun call-with-renderer (function &rest options)
@@ -67,7 +91,7 @@ context is released, and the framebuffers it leaves deleted, before the GL conte
 Impeller context."
   (call-with-impeller-context
    (lambda (context)
-     (let ((renderer (apply #'backend:make-impeller-renderer context #'resolve options)))
+     (let ((renderer (apply #'backend:make-impeller-renderer context (graphics) options)))
        (unwind-protect (funcall function renderer)
          (backend:release-impeller-renderer renderer))))))
 
@@ -78,12 +102,13 @@ Impeller context."
 
 (defun gl-live-names (predicate &optional (limit 4096))
   "How many of the names 1 to LIMIT the GL predicate (\"glIsFramebuffer\", \"glIsTexture\")
-calls alive in the current context."
-  (let ((address (resolve predicate)))
-    (when (cffi:null-pointer-p address)
-      (error "the GL context has no ~A" predicate))
-    (loop for name from 1 to limit
-          count (plusp (cffi:foreign-funcall-pointer address () :uint name :uint8)))))
+calls alive in the current context. NIL with Metal, which has no names to ask for."
+  (unless (metal-p)
+    (let ((address (resolve predicate)))
+      (when (cffi:null-pointer-p address)
+        (error "the GL context has no ~A" predicate))
+      (loop for name from 1 to limit
+            count (plusp (cffi:foreign-funcall-pointer address () :uint name :uint8))))))
 
 ;;; --- colours and draw lists ---
 

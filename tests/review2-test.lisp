@@ -98,7 +98,7 @@
     (ok (zerop (getf (backend:impeller-renderer-resources renderer) :textures)))))
 
 (deftest a-null-context-is-refused-when-it-is-needed
-  (call-with-gl-window
+  (call-with-graphics
    (lambda ()
      (let ((renderer (make-renderer-without-context))
            (deep (make-deep-image)))

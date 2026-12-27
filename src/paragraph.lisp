@@ -4,11 +4,15 @@
 ;;; make theirs here, so glyphs are where the measurer's boxes are.
 
 (defvar *generic-font-families*
-  '(("sans-serif") ("system-ui") ("ui-sans-serif")
-    ("serif" "Times New Roman" "Georgia")
-    ("ui-serif" "Times New Roman" "Georgia")
-    ("monospace" "Consolas" "Cascadia Mono" "Courier New")
-    ("ui-monospace" "Consolas" "Cascadia Mono" "Courier New"))
+  ;; Windows, then macOS, then Linux: a name that is not installed is passed over.
+  (let ((serif '("Times New Roman" "Georgia" "DejaVu Serif" "Liberation Serif" "Noto Serif"))
+        (monospace '("Consolas" "Cascadia Mono" "Menlo" "Courier New"
+                     "DejaVu Sans Mono" "Liberation Mono" "Noto Sans Mono")))
+    `(("sans-serif") ("system-ui") ("ui-sans-serif")
+      ("serif" ,@serif)
+      ("ui-serif" ,@serif)
+      ("monospace" ,@monospace)
+      ("ui-monospace" ,@monospace)))
   "Generic family name -> the families tried for it, in order; none: Impeller's default font.")
 
 (defconstant +unwrapped-width+ 1f9
