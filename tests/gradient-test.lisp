@@ -15,23 +15,38 @@
   (pixels-of renderer draw-list (getf case :width) (getf case :height)))
 
 (defun shifted (pixels by)
-  "A copy of PIXELS whose red, green and blue are BY more, within 0 to 255."
+  "A copy of PIXELS whose gradient is BY more in red, green and blue, within 0 to 255. The white
+around it stays, so that only a probe in the gradient can refuse the copy."
   (let ((copy (make-array (array-dimensions pixels) :element-type '(unsigned-byte 8))))
-    (dotimes (index (array-total-size pixels) copy)
-      (let ((value (row-major-aref pixels index)))
-        (setf (row-major-aref copy index)
-              (if (= 3 (mod index 4)) value (max 0 (min 255 (+ value by)))))))))
+    (destructuring-bind (height width channels) (array-dimensions pixels)
+      (dotimes (y height copy)
+        (dotimes (x width)
+          (let ((white (loop for channel below 3 always (= 255 (aref pixels y x channel)))))
+            (dotimes (channel channels)
+              (let ((value (aref pixels y x channel)))
+                (setf (aref copy y x channel)
+                      (if (or white (= channel 3)) value (max 0 (min 255 (+ value by)))))))))))))
 
-(defun solid-probes (case pixels)
-  "For each probe of CASE for one colour: where, how far the pixel is from it, how far the mean."
+(defun probe-distances (case pixels)
+  "For each probe of CASE at one place: where, and how far red, green and blue are from the
+colour it wants, or from the range between its two colours: of the pixel, and of the mean."
   (loop for probe in (getf case :probes)
-        when (eq :solid (getf probe :rule))
-          collect (destructuring-bind (x y) (getf probe :at)
+        when (member (getf probe :rule) '(:solid :between))
+          collect (destructuring-bind (&key at color (from color) (to color) &allow-other-keys) probe
                     (flet ((away (function)
-                             (mapcar #'- (butlast (multiple-value-list (funcall function x y)))
-                                     (getf probe :color))))
-                      (list :at (list x y) :pixel (away (pixel-function pixels))
+                             (loop for value in (butlast (multiple-value-list
+                                                          (funcall function (first at) (second at))))
+                                   for a in from
+                                   for b in to
+                                   collect (- value (max (min a b) (min value (max a b)))))))
+                      (list :at at :pixel (away (pixel-function pixels))
                             :mean (away (mean-of-rows pixels)))))))
+
+(defun refused-by (failures)
+  "The rule and place of each probe in FAILURES."
+  (loop for failure in failures
+        for probe = (getf failure :probe)
+        collect (list (getf probe :rule) (getf probe :at))))
 
 (deftest gradients-conform-through-the-mean
   (with-renderer (renderer)
@@ -39,7 +54,8 @@
       (let* ((case (conformance-case renderer name))
              (pixels (picture-of-case renderer case)))
         (ok (null (failures-with-the-mean case pixels))
-            (format nil "~(~A~), away from its colours:~{~%  ~S~}" name (solid-probes case pixels)))))))
+            (format nil "~(~A~), away from its colours:~{~%  ~S~}" name
+                    (probe-distances case pixels)))))))
 
 (deftest a-gradient-off-by-two-fails-through-the-mean
   (with-renderer (renderer)
@@ -47,8 +63,9 @@
       (let* ((case (conformance-case renderer name))
              (pixels (picture-of-case renderer case)))
         (dolist (by '(2 -2))
-          (ok (failures-with-the-mean case (shifted pixels by))
-              (format nil "~(~A~), ~@D everywhere" name by)))))))
+          (let ((failures (failures-with-the-mean case (shifted pixels by))))
+            (ok failures
+                (format nil "~(~A~), ~@D: refused by ~S" name by (refused-by failures)))))))))
 
 (deftest a-gradient-with-its-stops-swapped-fails-through-the-mean
   (with-renderer (renderer)
@@ -57,10 +74,12 @@
       (dolist (name *dithered-pictures*)
         (let* ((case (conformance-case renderer name))
                (list (getf case :draw-list))
-               (swapped (sublis (list (cons from to) (cons to from)) list :test #'equal)))
+               (swapped (sublis (list (cons from to) (cons to from)) list :test #'equal))
+               (failures (failures-with-the-mean case (picture-of-case renderer case swapped))))
           (ok (not (equal list swapped)) (format nil "~(~A~) has the two colours" name))
-          (ok (failures-with-the-mean case (picture-of-case renderer case swapped))
-              (format nil "~(~A~), its stops swapped" name)))))))
+          (ok failures
+              (format nil "~(~A~), its stops swapped: refused by ~S" name
+                      (refused-by failures))))))))
 
 (deftest the-judge-gets-the-mean-on-metal-only
   (with-renderer (renderer)
