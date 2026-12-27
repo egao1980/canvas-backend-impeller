@@ -8,7 +8,7 @@ Draws [canvas-protocol](https://github.com/egao1980/canvas-protocol) draw lists 
 
 It has no window and no event loop, and does not know ui-protocol. On Windows and Linux the caller makes an OpenGL ES 3 context current and gives a function that finds GL functions by name; on macOS it says `:metal`. This is slice UI2 of the self-drawn backend ([cl-stack#1237](https://github.com/egao1980/cl-stack/issues/1237)); the contract is in [ui.md](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/ui.md#self-drawn-backend-on-impeller-ui).
 
-**Tested on Windows x86-64 and SBCL, one machine** (NVIDIA GeForce RTX 3060, the driver's OpenGL ES). The suite is written for Linux and macOS too and has not run there yet.
+Runs with SBCL on Windows x86-64, Linux x86-64 and arm64, and macOS arm64: [what was run where](#what-was-run-where).
 
 ## Example
 
@@ -95,9 +95,25 @@ Releasing twice is not an error: the second time answers NIL. Using a released o
 
 Slanted and curved edges of rectangles, rounded rectangles, ovals, paths and lines have steps. Measured on the read-back pixels: a black triangle on white at 64 by 64 has two red values, 0 and 255, and so have a rounded rectangle, an oval, slanted lines and a turned rectangle; two letters have 17. Glyphs are antialiased. Rendering at `:scale 2` and making the picture smaller is up to you.
 
+### Gradients are dithered on macOS
+
+With Metal, Impeller moves each pixel of a gradient by up to 2 of 255, all channels alike, in a fixed pattern whose average is 0. This is so also where the gradient has one colour. With OpenGL ES that colour is exact. Measured on an Apple M2; the C interface has no switch for it.
+
 ## Tests
 
 `(asdf:test-system "canvas-backend-impeller")` opens hidden SDL windows and needs an OpenGL ES driver. On macOS it opens none and draws with Metal; cases about OpenGL ES itself skip there, those about a Metal layer elsewhere. By hand on Linux and macOS: `gh workflow run platforms.yml`.
+
+### What was run where
+
+On 2026-12-27, SBCL:
+
+| Platform | Driver or GPU | Result |
+|----------|---------------|--------|
+| Windows 11 x86-64 | NVIDIA GeForce RTX 3060, its own OpenGL ES | passes |
+| Linux x86-64 and arm64, hosted, each on X11 (EGL) and on Wayland | Mesa 25.2.8 llvmpipe, a software driver | passes |
+| macOS arm64 | Metal on an Apple M2, and on a hosted "Apple Paravirtual device" (a virtual GPU) | passes but for three gradient pictures of the conformance cases, whose limit is 1 of 255: see above |
+
+Not run: Linux on a hardware driver, a window that is shown, the layer of a real window.
 
 ## Versions
 
