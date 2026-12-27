@@ -84,10 +84,7 @@
 (defun deviations (renderer case-name color left top)
   "How far the red of 8 rows of 8 pixels from (LEFT, TOP) is from COLOR, (red green blue), in
 the picture of a conformance case. A list where the channels differ in it."
-  (let* ((case (find case-name
-                     (canvas:draw-conformance-cases :measurer (canvas:renderer-measurer renderer)
-                                                    :image #'description-image)
-                     :key (lambda (case) (getf case :name))))
+  (let* ((case (conformance-case renderer case-name))
          (pixels (pixels-of renderer (getf case :draw-list) (getf case :width) (getf case :height))))
     (loop for row from top below (+ top 8)
           collect (loop for column from left below (+ left 8)

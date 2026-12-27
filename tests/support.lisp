@@ -160,10 +160,33 @@ are the only two ways a test of this system decides a pixel."
 (defun pixels-of (renderer draw-list width height &rest keys)
   (apply #'backend:render-draw-list-pixels renderer draw-list width height keys))
 
+(defparameter *dithered-pictures* '(:linear-gradient :linear-gradient-ends :radial-gradient)
+  "The conformance cases the judge sees through MEAN-OF-ROWS when Metal draws them.")
+
+(defun conformance-case (renderer name)
+  "canvas-protocol's draw case NAME, laid out with RENDERER's measurer."
+  (find name (canvas:draw-conformance-cases :measurer (canvas:renderer-measurer renderer)
+                                            :image #'description-image)
+        :key (lambda (case) (getf case :name))))
+
+(defun mean-of-rows (pixels)
+  "As PIXEL-FUNCTION, but each value is the mean of 4 rows, from y down, in the column x, to the
+nearest integer. Impeller's Metal shaders dither a gradient by up to 2 of 255 in a pattern that
+repeats every 4 rows; its mean in a column is within 1/2 of 0."
+  (lambda (x y)
+    (flet ((mean (channel)
+             (round (loop for row from y below (+ y 4) sum (aref pixels row x channel)) 4)))
+      (values (mean 0) (mean 1) (mean 2) (mean 3)))))
+
 (defun render-for-judge (renderer)
-  "What RUN-DRAW-CONFORMANCE is given: draw list, width, height -> a pixel function."
-  (lambda (draw-list width height)
-    (pixel-function (pixels-of renderer draw-list width height))))
+  "What RUN-DRAW-CONFORMANCE is given: draw list, width, height -> a pixel function. The pixels
+as they are, but for *DITHERED-PICTURES* on Metal: those through MEAN-OF-ROWS."
+  (let ((dithered (when (metal-p)
+                    (loop for name in *dithered-pictures*
+                          collect (getf (conformance-case renderer name) :draw-list)))))
+    (lambda (draw-list width height)
+      (funcall (if (member draw-list dithered :test #'equal) #'mean-of-rows #'pixel-function)
+               (pixels-of renderer draw-list width height)))))
 
 ;;; --- images ---
 
