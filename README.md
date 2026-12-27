@@ -99,6 +99,8 @@ Slanted and curved edges of rectangles, rounded rectangles, ovals, paths and lin
 
 With Metal, Impeller moves each pixel of a gradient by up to 2 of 255, all channels alike, in a fixed pattern whose average is 0. This is so also where the gradient has one colour. With OpenGL ES that colour is exact. Measured on an Apple M2; the C interface has no switch for it.
 
+So on macOS the tests judge three pictures of canvas-protocol's conformance cases, `linear-gradient`, `linear-gradient-ends` and `radial-gradient`, by the mean of 4 rows in a column instead of by single pixels: the pattern repeats every 4 rows, and its mean in a column is within 1/2 of 0. The expected values and the limit of 1 of 255 are canvas-protocol's, unchanged. Every other picture, and every picture on Windows and Linux, is judged pixel by pixel. `tests/gradient-test.lisp` checks that a gradient off by 2 everywhere, and one with its stops swapped, still fail when seen through the mean.
+
 ## Tests
 
 `(asdf:test-system "canvas-backend-impeller")` opens hidden SDL windows and needs an OpenGL ES driver. On macOS it opens none and draws with Metal; cases about OpenGL ES itself skip there, those about a Metal layer elsewhere. By hand on Linux and macOS: `gh workflow run platforms.yml`.
@@ -111,7 +113,7 @@ On 2026-12-27, SBCL:
 |----------|---------------|--------|
 | Windows 11 x86-64 | NVIDIA GeForce RTX 3060, its own OpenGL ES | passes |
 | Linux x86-64 and arm64, hosted, each on X11 (EGL) and on Wayland | Mesa 25.2.8 llvmpipe, a software driver | passes |
-| macOS arm64 | Metal on an Apple M2, and on a hosted "Apple Paravirtual device" (a virtual GPU) | passes but for three gradient pictures of the conformance cases, whose limit is 1 of 255: see above |
+| macOS arm64 | Metal on an Apple M2, and on a hosted "Apple Paravirtual device" (a virtual GPU) | passes; three gradient pictures are judged by a [mean of 4 rows](#gradients-are-dithered-on-macos) |
 
 Not run: Linux on a hardware driver, a window that is shown, the layer of a real window.
 
